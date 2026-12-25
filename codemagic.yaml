@@ -1,21 +1,75 @@
+
 workflows:
-  check-mac:
-    name: Check Mac and Xcode
+  telegram-build:
+    name: Build Telegram IPA
     instance_type: mac_mini_m2
-    max_build_duration: 30
+    max_build_duration: 120
+
     environment:
       xcode: "27.1"
       groups:
         - telegram_api
+
+    cache:
+      cache_paths:
+        - $HOME/telegram-bazel-cache
+
     scripts:
-      - name: Check system
+      - name: Prepare sources
         script: |
-          sw_vers
-          xcodebuild -version
-          df -h
-      - name: Check API variables
+          set -e
+          git submodule update --init --recursive
+
+      - name: Prepare configuration
         script: |
           set +x
-          test -n "$TELEGRAM_API_ID" || exit 1
-          test -n "$TELEGRAM_API_HASH" || exit 1
-          echo "API variables are available"
+          python3 - <<'PY'
+          import json
+          import os
+
+          path = "build-system/template_minimal_development_configuration.json"
+          with open(path) as f:
+              config = json.load(f)
+
+          config.update({
+              "bundle_id": "org.ultr0n.Telegram",
+              "api_id": os.environ["TELEGRAM_API_ID"],
+              "api_hash": os.environ["TELEGRAM_API_HASH"],
+              "team_id": "0000000000",
+              "is_internal_build": "true",
+              "is_appstore_build": "false",
+              "enable_siri": False,
+              "enable_icloud": False
+          })
+
+          with open("build-config.json", "w") as f:
+              json.dump(config, f)
+          PY
+
+      - name: Prepare build flags
+        script: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("build-system/Make/Make.py")
+          s = p.read_text()
+          old = "combined_arguments += ['build']"
+          new = old + "\n        combined_arguments += ['--//Telegram:disableExtensions', '--//Telegram:disableProvisioningProfiles']"
+          assert old in s
+          p.write_text(s.replace(old, new, 1))
+          PY
+
+      - name: Build IPA
+        script: |
+          set -e
+          python3 build-system/Make/Make.py \
+            --cacheDir="$HOME/telegram-bazel-cache" \
+            build \
+            --configurationPath=build-config.json \
+            --xcodeManagedCodesigning \
+            --buildNumber=100001 \
+            --configuration=release_arm64 \
+            --outputBuildArtifactsPath=artifacts
+
+    artifacts:
+      - artifacts/*.ipa
