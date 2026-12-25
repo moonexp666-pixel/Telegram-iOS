@@ -1,0 +1,13 @@
+workflows:
+  check-mac:
+    name: Check Mac and Xcode
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: "27.1"
+    scripts:
+      - name: Check system
+        script: |
+          sw_vers
+          xcodebuild -version
+          df -h
